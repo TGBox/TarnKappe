@@ -1,6 +1,6 @@
 # TarnKappe
 
-A python app for encryption and decryption of messages.
+Eine Desktop-Werkbank, um verschlüsselte Nachrichten in Bildern, Audio und Text zu verstecken und wieder auszulesen. Ein Lernprojekt, kein Sicherheitsprodukt.
 
 ## Voraussetzungen
 
@@ -29,17 +29,35 @@ uv run build
 
 Dieses Projekt verwendet **PySide6**.
 
+## Methoden
+
+| Methode | Träger | Ausgabe |
+| --- | --- | --- |
+| Bild, niedrigstes Bit | PNG, BMP, JPG | PNG (3 Bit pro Pixel) |
+| Audio, niedrigstes Bit | WAV 16 Bit | WAV (1 Bit pro Sample) |
+| Text, Zero-Width | TXT (UTF-8) | TXT mit unsichtbaren Zeichen |
+
+Mit Passwort wird die Nachricht vorher mit AES-256-GCM verschlüsselt (Schlüssel per scrypt).
+
+**Wichtig beim Verschicken:** Messenger wie WhatsApp oder Signal komprimieren Bilder und Audio neu und
+zerstören dabei die versteckten Bits. Dateien deshalb per Mail-Anhang oder „als Dokument“ senden.
+
 ## Projektstruktur
 
 ```
 TarnKappe/
 ├── src/
-│   ├── __init__.py
-│   ├── main.py
-│   ├── build.py
-│   └── tools.py
+│   ├── main.py              # Einstiegspunkt
+│   ├── core/                # Logik ohne GUI
+│   │   ├── crypto.py        # scrypt + AES-GCM
+│   │   ├── framing.py       # Kennung, Länge, CRC32
+│   │   ├── bits.py          # LSB-Hilfsfunktionen
+│   │   ├── service.py       # hide() / reveal()
+│   │   └── carriers/        # ein Modul pro Trägermedium
+│   └── gui/                 # PySide6-Oberfläche
 ├── tests/
-│   └── test_main.py
-├── pyproject.toml
-└── README.md
+└── pyproject.toml
 ```
+
+Neue Methode hinzufügen: Klasse mit `capacity`, `embed` und `extract` in `src/core/carriers/` anlegen
+und in `CARRIERS` eintragen.

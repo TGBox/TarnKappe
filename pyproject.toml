@@ -1,12 +1,15 @@
 [project]
 name = "TarnKappe"
-version = "0.1.0"
-description = "A python app for encryption and decryption of messages."
+version = "0.2.0"
+description = "A desktop workbench for hiding encrypted messages in images, audio and text."
 requires-python = ">=3.11"
 authors = [
     { name = "Daniel Rösch", email = "daniel.roesch91@gmail.com" }
 ]
 dependencies = [
+    "cryptography>=44",
+    "numpy>=2.0",
+    "pillow>=11",
     "pyside6",
 ]
 
