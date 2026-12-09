@@ -6,51 +6,49 @@ import numpy as np
 from PIL import Image, UnidentifiedImageError
 
 from src.core import framing
-from src.core.bits import embed_lsb, extract_lsb
+from src.core.bits import embed_lsb, extract_framed_lsb, shuffled_order
 from src.core.errors import UnsupportedFileError
 
 BITS_PER_PIXEL = 3
 
 
-def _load_rgb_channels(path: Path) -> tuple[Image.Image, np.ndarray]:
-    """Return the image (RGB or RGBA) and a flat uint8 array of its RGB channel values."""
+def load_rgb(path: Path) -> Image.Image:
+    """Open any Pillow-readable image as RGB or RGBA."""
     try:
         with Image.open(path) as source:
-            image = source.convert("RGBA" if "A" in source.getbands() else "RGB")
+            return source.convert("RGBA" if "A" in source.getbands() else "RGB")
     except (UnidentifiedImageError, OSError) as exc:
         raise UnsupportedFileError(path.name) from exc
-    pixels = np.asarray(image, dtype=np.uint8)
-    return image, pixels[..., :3].reshape(-1)
+
+
+def rgb_channels(image: Image.Image) -> np.ndarray:
+    """Flat uint8 array of all R, G and B values (alpha is ignored)."""
+    return np.asarray(image, dtype=np.uint8)[..., :3].reshape(-1)
 
 
 class ImageLsbCarrier:
     key = "image_lsb"
-    label = "Bild (PNG, niedrigstes Bit)"
+    label = "Bild: niedrigstes Bit (PNG)"
+    description = (
+        "Ändert das niedrigste Bit jedes Farbwerts um höchstens 1. Mit Passwort werden die "
+        "Pixel in zufälliger Reihenfolge benutzt."
+    )
     cover_filter = "Bilder (*.png *.bmp *.jpg *.jpeg)"
     output_suffix = ".png"
     suffixes = (".png", ".bmp")
 
     def capacity(self, cover: Path) -> int:
-        with Image.open(cover) as image:
-            width, height = image.size
+        width, height = load_rgb(cover).size
         return width * height * BITS_PER_PIXEL // 8
 
-    def embed(self, cover: Path, data: bytes, output: Path) -> None:
-        image, channels = _load_rgb_channels(cover)
+    def embed(self, cover: Path, data: bytes, output: Path, key: bytes | None) -> None:
+        image = load_rgb(cover)
+        channels = rgb_channels(image)
         pixels = np.array(image, dtype=np.uint8)
-        pixels[..., :3] = embed_lsb(channels, data).reshape(pixels[..., :3].shape)
+        stego = embed_lsb(channels, data, shuffled_order(channels.size, key))
+        pixels[..., :3] = stego.reshape(pixels[..., :3].shape)
         Image.fromarray(pixels, mode=image.mode).save(output, format="PNG")
 
-    def extract(self, stego: Path) -> framing.Frame:
-        _, channels = _load_rgb_channels(stego)
-        length = framing.payload_length(extract_lsb(channels, framing.HEADER_SIZE))
-        return framing.unpack(extract_lsb(channels, framing.frame_size(length)))
-
-
-def lsb_plane(path: Path) -> Image.Image:
-    """Black/white image of the lowest bit of every channel, to make hidden data visible."""
-    _, channels = _load_rgb_channels(path)
-    with Image.open(path) as image:
-        width, height = image.size
-    plane = (channels & 1).reshape(height, width, 3) * 255
-    return Image.fromarray(plane.astype(np.uint8), mode="RGB")
+    def extract(self, stego: Path, key: bytes | None) -> framing.Frame:
+        channels = rgb_channels(load_rgb(stego))
+        return framing.unpack(extract_framed_lsb(channels, shuffled_order(channels.size, key)))

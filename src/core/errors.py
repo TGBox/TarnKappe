@@ -17,7 +17,10 @@ class CapacityError(TarnKappeError):
 
 class NoMessageFoundError(TarnKappeError):
     def __init__(self) -> None:
-        super().__init__("In dieser Datei wurde keine versteckte Nachricht gefunden.")
+        super().__init__(
+            "In dieser Datei wurde keine versteckte Nachricht gefunden. Nachrichten, die mit "
+            "Passwort versteckt wurden, findet nur das richtige Passwort."
+        )
 
 
 class CorruptMessageError(TarnKappeError):
