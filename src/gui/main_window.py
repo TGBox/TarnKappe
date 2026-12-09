@@ -24,14 +24,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from src.core import service
+from src.core import analysis, service
 from src.core.carriers import CARRIERS, Carrier
-from src.core.carriers.image_lsb import lsb_plane
 from src.core.errors import TarnKappeError
-from src.gui.theme import DARK, LIGHT
+from src.gui.charts import HistogramChart, LineChart
+from src.gui.theme import COLORS, DARK, LIGHT
 from src.gui.worker import TaskThread
 
-ALL_STEGO_FILTER = "Dateien mit Nachricht (*.png *.bmp *.wav *.txt)"
+ALL_STEGO_FILTER = "Alle Dateien (*)"
+IMAGE_FILTER = "Bilder (*.png *.bmp *.jpg *.jpeg)"
 
 
 def _error_text(exc: Exception) -> str:
@@ -82,6 +83,7 @@ class MainWindow(QMainWindow):
         tabs = QTabWidget()
         tabs.addTab(self._build_hide_tab(), "Verstecken")
         tabs.addTab(self._build_reveal_tab(), "Auslesen")
+        tabs.addTab(self._build_analysis_tab(), "Analyse")
         self.setCentralWidget(tabs)
         self._build_menu()
 
@@ -115,16 +117,19 @@ class MainWindow(QMainWindow):
         )
         self.hide_password.textChanged.connect(self._update_capacity)
         self.capacity_label = QLabel(objectName="hint")
+        self.carrier_description = QLabel(objectName="hint", wordWrap=True)
         self.hide_status = QLabel(wordWrap=True)
         self.hide_button = QPushButton("Verstecken und speichern …", objectName="primary")
         self.hide_button.clicked.connect(self._hide)
 
         form = QFormLayout()
         form.addRow("Methode", self.carrier_combo)
+        form.addRow("", self.carrier_description)
         form.addRow("Trägerdatei", self.cover_picker)
         form.addRow("Nachricht", self.hide_message)
         form.addRow("Passwort", self.hide_password)
         form.addRow("", self.capacity_label)
+        self.carrier_description.setText(self._carrier().description)
         return self._tab(form, self.hide_button, self.hide_status)
 
     def _build_reveal_tab(self) -> QWidget:
@@ -136,25 +141,46 @@ class MainWindow(QMainWindow):
         self.reveal_status = QLabel(wordWrap=True)
         self.reveal_button = QPushButton("Nachricht auslesen", objectName="primary")
         self.reveal_button.clicked.connect(self._reveal)
-        self.plane_button = QPushButton("Niedrigstes Bit anzeigen", enabled=False)
-        self.plane_button.setToolTip("Macht sichtbar, wo im Bild Daten versteckt sind")
-        self.plane_button.clicked.connect(self._show_lsb_plane)
-        self.plane_view = QLabel(alignment=Qt.AlignmentFlag.AlignCenter)
-        plane_scroll = QScrollArea(widgetResizable=True)
-        plane_scroll.setWidget(self.plane_view)
-        plane_scroll.setMinimumHeight(160)
 
         form = QFormLayout()
         form.addRow("Datei", self.stego_picker)
         form.addRow("Passwort", self.reveal_password)
         form.addRow("Nachricht", self.reveal_output)
-        buttons = QHBoxLayout()
-        buttons.addWidget(self.reveal_button)
-        buttons.addWidget(self.plane_button)
-        buttons.addStretch()
-        page = self._tab(form, None, self.reveal_status)
-        page.layout().insertLayout(1, buttons)
-        page.layout().addWidget(plane_scroll, stretch=1)
+        return self._tab(form, self.reveal_button, self.reveal_status)
+
+    def _build_analysis_tab(self) -> QWidget:
+        self.analysis_picker = FilePicker(lambda: IMAGE_FILTER, self._analyze)
+        self.analysis_status = QLabel(wordWrap=True)
+        self.analysis_verdict = QLabel(wordWrap=True)
+        self.chi_chart = LineChart("Chi-Quadrat: Wahrscheinlichkeit für LSB-Daten")
+        self.histogram_chart = HistogramChart("Farbwert-Histogramm (gerade / ungerade)")
+        self.plane_view = QLabel(alignment=Qt.AlignmentFlag.AlignCenter)
+        plane_scroll = QScrollArea(widgetResizable=True)
+        plane_scroll.setWidget(self.plane_view)
+        explanation = QLabel(
+            "Wähle ein Bild. Die Analyse sucht nach der TarnKappe-Kennung, testet die "
+            "niedrigsten Bits mit dem Chi-Quadrat-Angriff und zeigt die unterste Bitebene "
+            "(weiß = 1, schwarz = 0). Versteckte Daten wirken dort wie Rauschen.",
+            objectName="hint",
+            wordWrap=True,
+        )
+
+        charts = QVBoxLayout()
+        charts.addWidget(self.chi_chart)
+        charts.addWidget(self.histogram_chart)
+        results = QHBoxLayout()
+        results.addLayout(charts, stretch=1)
+        results.addWidget(plane_scroll, stretch=1)
+
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        form = QFormLayout()
+        form.addRow("Bild", self.analysis_picker)
+        layout.addLayout(form)
+        layout.addWidget(explanation)
+        layout.addWidget(self.analysis_status)
+        layout.addWidget(self.analysis_verdict)
+        layout.addLayout(results, stretch=1)
         return page
 
     @staticmethod
@@ -206,6 +232,7 @@ class MainWindow(QMainWindow):
     # ---- hide ---------------------------------------------------------------------------
 
     def _on_carrier_changed(self) -> None:
+        self.carrier_description.setText(self._carrier().description)
         self.cover_picker.clear()
         self._update_capacity()
 
@@ -231,13 +258,12 @@ class MainWindow(QMainWindow):
             self._set_status(self.hide_status, "Bitte Trägerdatei und Nachricht angeben.", True)
             return
         carrier = self._carrier()
-        suggested = str(cover.with_name(f"{cover.stem}_tarnkappe{carrier.output_suffix}"))
-        output, _ = QFileDialog.getSaveFileName(
-            self, "Speichern unter", suggested, f"*{carrier.output_suffix}"
-        )
+        suffix = carrier.output_suffix or cover.suffix
+        suggested = str(cover.with_name(f"{cover.stem}_tarnkappe{suffix}"))
+        output, _ = QFileDialog.getSaveFileName(self, "Speichern unter", suggested, f"*{suffix}")
         if not output:
             return
-        output_path = Path(output).with_suffix(carrier.output_suffix)
+        output_path = Path(output).with_suffix(suffix)
         password = self.hide_password.text() or None
         self._run(
             lambda: service.hide(carrier, cover, output_path, message, password),
@@ -249,9 +275,6 @@ class MainWindow(QMainWindow):
     # ---- reveal -------------------------------------------------------------------------
 
     def _on_stego_changed(self) -> None:
-        path = self.stego_picker.path()
-        self.plane_button.setEnabled(path is not None and path.suffix.lower() in (".png", ".bmp"))
-        self.plane_view.clear()
         self.reveal_output.clear()
 
     def _reveal(self) -> None:
@@ -269,19 +292,22 @@ class MainWindow(QMainWindow):
             lambda: service.reveal(stego, password), show, self.reveal_status, [self.reveal_button]
         )
 
-    def _show_lsb_plane(self) -> None:
-        stego = self.stego_picker.path()
-        if stego is None:
+    # ---- analysis -----------------------------------------------------------------------
+
+    def _analyze(self) -> None:
+        path = self.analysis_picker.path()
+        if path is None:
             return
 
-        def show(image) -> None:
-            self.plane_view.setPixmap(QPixmap.fromImage(ImageQt(image)))
-            self._set_status(
-                self.reveal_status,
-                "Weiß = Bit 1, Schwarz = Bit 0. Versteckte Daten wirken oben als Rauschen.",
-            )
+        def show(report: analysis.Report) -> None:
+            self.chi_chart.set_points(report.curve)
+            self.histogram_chart.set_counts(report.histogram)
+            self.plane_view.setPixmap(QPixmap.fromImage(ImageQt(report.plane)))
+            self.analysis_verdict.setText(report.verdict())
+            self._set_status(self.analysis_status, "Analyse fertig.")
 
-        self._run(lambda: lsb_plane(stego), show, self.reveal_status, [self.plane_button])
+        self.analysis_verdict.clear()
+        self._run(lambda: analysis.analyze_image(path), show, self.analysis_status, [])
 
     # ---- window state -------------------------------------------------------------------
 
@@ -289,7 +315,10 @@ class MainWindow(QMainWindow):
         self.showNormal() if self.isFullScreen() else self.showFullScreen()
 
     def _apply_theme(self, name: str) -> None:
+        name = "light" if name == "light" else "dark"
         QApplication.instance().setStyleSheet(LIGHT if name == "light" else DARK)
+        for chart in (self.chi_chart, self.histogram_chart):
+            chart.set_colors(**COLORS[name])
         self._settings.setValue("theme", name)
 
     def closeEvent(self, event) -> None:

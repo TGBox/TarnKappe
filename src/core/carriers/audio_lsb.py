@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 
 from src.core import framing
-from src.core.bits import embed_lsb, extract_lsb
+from src.core.bits import embed_lsb, extract_framed_lsb, shuffled_order
 from src.core.errors import UnsupportedFileError
 
 
@@ -24,7 +24,11 @@ def _read_samples(path: Path) -> tuple[tuple, np.ndarray]:
 
 class AudioLsbCarrier:
     key = "audio_lsb"
-    label = "Audio (WAV 16 Bit, niedrigstes Bit)"
+    label = "Audio: niedrigstes Bit (WAV 16 Bit)"
+    description = (
+        "Ändert das niedrigste Bit jedes Samples, unhörbar leise. Mit Passwort in zufälliger "
+        "Reihenfolge."
+    )
     cover_filter = "WAV-Dateien (*.wav)"
     output_suffix = ".wav"
     suffixes = (".wav",)
@@ -33,14 +37,13 @@ class AudioLsbCarrier:
         _, samples = _read_samples(cover)
         return samples.size // 8
 
-    def embed(self, cover: Path, data: bytes, output: Path) -> None:
+    def embed(self, cover: Path, data: bytes, output: Path, key: bytes | None) -> None:
         params, samples = _read_samples(cover)
-        stego = embed_lsb(samples, data)
+        stego = embed_lsb(samples, data, shuffled_order(samples.size, key))
         with wave.open(str(output), "wb") as wav:
             wav.setparams(params)
             wav.writeframes(stego.astype("<u2").tobytes())
 
-    def extract(self, stego: Path) -> framing.Frame:
+    def extract(self, stego: Path, key: bytes | None) -> framing.Frame:
         _, samples = _read_samples(stego)
-        length = framing.payload_length(extract_lsb(samples, framing.HEADER_SIZE))
-        return framing.unpack(extract_lsb(samples, framing.frame_size(length)))
+        return framing.unpack(extract_framed_lsb(samples, shuffled_order(samples.size, key)))

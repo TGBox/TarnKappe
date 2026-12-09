@@ -1,5 +1,10 @@
 """Dark and light Qt stylesheets with high contrast."""
 
+COLORS = {
+    "dark": {"foreground": "#f0f0f0", "accent": "#5aa9ff"},
+    "light": {"foreground": "#111111", "accent": "#0a5ad4"},
+}
+
 _BASE = """
 QWidget {{ background: {bg}; color: {fg}; font-size: 10.5pt; }}
 QLineEdit, QPlainTextEdit, QComboBox {{
